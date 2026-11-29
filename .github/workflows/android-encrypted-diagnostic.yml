@@ -1,0 +1,68 @@
+name: Encrypted Android TV diagnostic
+on:
+  push:
+    branches: [codex/android-diagnostic-067]
+    paths: [.github/workflows/android-encrypted-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: johnshuxian/videoClient-source
+          ref: c241fd8cbc9268508f569256c50ee85a7e03e0c4
+          ssh-key: ${{ secrets.SOURCE_SSH_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0" > "$RUNNER_TEMP/android-sdk.log" 2>&1
+      - name: Test TV app and encrypt failures
+        working-directory: android-tv
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          if ./gradlew testDebugUnitTest --stacktrace > "$RUNNER_TEMP/tv-tests.log" 2>&1; then
+            echo 'Android TV unit tests passed'
+            exit 0
+          fi
+          # 测试日志可能包含私有源码，只输出加密后的内容。
+          gzip -c "$RUNNER_TEMP/tv-tests.log" > "$RUNNER_TEMP/diagnostic.gz"
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERTIFICATE'
+          -----BEGIN CERTIFICATE-----
+          MIIEITCCAomgAwIBAgIUe4SXogk9kiZTSFd2M2Pni6gO0oUwDQYJKoZIhvcNAQEL
+          BQAwIDEeMBwGA1UEAwwVQW5kcm9pZCBDSSBkaWFnbm9zdGljMB4XDTI2MTEyOTAx
+          MzU1NVoXDTI2MTIwMTAxMzU1NVowIDEeMBwGA1UEAwwVQW5kcm9pZCBDSSBkaWFn
+          bm9zdGljMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4+SEQbCsANit
+          YIucOA9xy3rrejk/MZ1KVmmxdpYQp6qSJVijycg5MrIX2ILbET8gIiROUygB7f32
+          skk5gCbVIXo5j5UovrLRsYLreq6lw062JrU3vwpa7B8NWOCzjiOGZMa+gw8e2TL1
+          hRzRsSAXDe3HVPxHywR7GZErzLoz/ZIO92b1Bu7gULwcEyhTtjTbYMBTPXjAH7JC
+          aOFoILpKQ9W55hBrfilFMj+IFYrYvMqJ1YLifF67al469LALQW4KuYEhjXTL0jmz
+          e1ayIlFBzyJRihRTeAhpmgnqOoHk+JL54XDIUGgOQsebmGNrJiV30XB3DUDqBmT+
+          xCh8TnNwlHUfD04+2793dNdkgBF3XkGMrcPOeoucBIbbnPLUOfq7CYuXJskZZ9dO
+          zSlTdGJW3im73T+ko7I7XEen3dUPn8rgvmP0gvSJdPfnT7MBy2x5ThZQwc6tPhmq
+          TLlgf9Cpio8CEeu8SKpCjhGxzsVqD3RVFc/qXJdGPyOzW51xo7SnAgMBAAGjUzBR
+          MB0GA1UdDgQWBBRlvvnwIfgNlJNZ0ZpWdw2Vo8ybFDAfBgNVHSMEGDAWgBRlvvnw
+          IfgNlJNZ0ZpWdw2Vo8ybFDAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA
+          A4IBgQAZtzQNppd+iQKQVLMsn5YRYTbYfihfHqnsb3znqYOABajHd+Kk6qhoxbGT
+          L6CcGH7R/ceFmkQTSsHcchVzPOiRG6UbRbI6mA6CzOg2pjbokQAZukDjKuvEqB3g
+          UvBQ6mJrZ+Mw8OwxojE7nBM+s4HHOdJx0/v3UkaI2dEhpVa3IA0HKmqPjSsTs82K
+          zjAQVS9WiVnQb/J+soThY/SXQpSC2SaPqT+NZP+BXvcElwr9lsONXU6bIvfDbFYM
+          H6sn42wLTpsziWJy54EVA6wAgGTtaNzsmGDXo5+ydgKrMaP86mg9cbwD4x1vVpQG
+          HCAIJkVQEau79pgwnIHvIYd9QIhcRtDS3JW/oAbH59pjOCgQyCmDAVh4ONESGZ3g
+          a0xHsyL71bgXiIIGqQ54dzcU0RXQ6UvqLrhVVzMMxqmhXlvgZparZ2JqKmPvcNAR
+          fetBPpB33wtlJACjO1+4L0zPH6F0gp9w5Ar7W/XOc0Y0nJ2njQpgq2qV8yqjeZYt
+          pohXFHg=
+          -----END CERTIFICATE-----
+          CERTIFICATE
+          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/diagnostic.gz" -out "$RUNNER_TEMP/diagnostic.der" -outform DER "$RUNNER_TEMP/recipient.pem"
+          echo 'ENCRYPTED_DIAGNOSTIC_BEGIN'
+          base64 -w 0 "$RUNNER_TEMP/diagnostic.der"
+          echo
+          echo 'ENCRYPTED_DIAGNOSTIC_END'
+          exit 1
